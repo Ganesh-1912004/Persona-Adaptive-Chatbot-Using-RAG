@@ -1,6 +1,4 @@
-# 📂 persona_adaptive_chatbot/
-# └── 📁 backend/
-#     └── 📄 rag_handler.py
+# 📂 persona_adaptive_chatbot/backend/rag_handler.py
 
 from langchain_community.vectorstores import FAISS
 from sentence_transformers import SentenceTransformer
@@ -8,11 +6,9 @@ from groq import Groq
 import os
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.prompts import PromptTemplate
-from langchain.schema.runnable import RunnablePassthrough
-from langchain.schema.output_parser import StrOutputParser
 
 def setup_vector_store(file_path: str):
-    """Loads a text file, splits it, creates embeddings using Hugging Face, and sets up a FAISS vector store."""
+    """Loads a text file, splits it, creates embeddings using Sentence Transformers, and sets up a FAISS vector store."""
     with open(file_path, 'r', encoding='utf-8') as f:
         text = f.read()
 
@@ -26,16 +22,39 @@ def setup_vector_store(file_path: str):
     # Use a popular free model from Hugging Face
     model_name = "all-MiniLM-L6-v2"
     embedder = SentenceTransformer(model_name)
-    def embedding_fn(texts):
-        return embedder.encode(texts).tolist()
 
-    vectorstore = FAISS.from_texts(texts=chunks, embedding=embedding_fn)
+    # --- FINAL CORRECTED EMBEDDING CLASS ---
+    # This class is now robust. It implements the standard embed_documents and
+    # embed_query methods, and is also callable for full compatibility.
+    class HFEmbedding:
+        def embed_documents(self, texts: list[str]):
+            """
+            Takes a list of texts and returns their embeddings as a 2D array.
+            """
+            return embedder.encode(texts)
+            
+        def embed_query(self, text: str):
+            """
+            Takes a single text and returns its embedding as a 1D array.
+            """
+            return embedder.encode(text)
+
+        def __call__(self, text: str):
+            """
+            Makes the object callable and routes the call to embed_query.
+            This ensures that when LangChain calls the object directly, it gets
+            the correctly shaped 1D vector for a single query.
+            """
+            return self.embed_query(text)
+
+
+    hf_embedding = HFEmbedding()
+    vectorstore = FAISS.from_texts(texts=chunks, embedding=hf_embedding)
     return vectorstore.as_retriever()
 
 def create_persona_aware_prompt(persona: dict) -> PromptTemplate:
     """Creates a dynamic prompt template based on the user's persona."""
     
-    # Determine the tone based on persona
     sentiment = persona['emotional_state']['current_sentiment']
     style = persona['communication_style']
 
@@ -45,14 +64,12 @@ def create_persona_aware_prompt(persona: dict) -> PromptTemplate:
     elif sentiment == 'negative':
         tone_instruction = "Your tone should be calm, empathetic, and reassuring."
 
-    # Determine the response length
     length_instruction = "Provide a comprehensive answer."
     if style == 'brief':
         length_instruction = "Keep your answer concise and to the point."
     elif style == 'detailed':
         length_instruction = "Provide a detailed, in-depth answer, explaining the concepts clearly."
 
-    # Get top topics to prime the context
     top_topics = sorted(persona["contextual_preferences"]["topic_interests"].items(), key=lambda item: item[1], reverse=True)
     topic_hint = ""
     if top_topics:
@@ -91,7 +108,6 @@ def setup_rag_chain(file_path: str):
     retriever = setup_vector_store(file_path)
     groq_api_key = os.getenv("GROQ_API_KEY")
     groq_client = Groq(api_key=groq_api_key)
-    # You can change model_name to any supported by Groq (e.g., "llama3-8b-8192")
     model_name = "llama3-8b-8192"
     def llm(prompt):
         response = groq_client.chat.completions.create(
@@ -109,20 +125,16 @@ def get_rag_response(rag_chain: dict, question: str, chat_history: list, persona
     retriever = rag_chain['retriever']
     llm = rag_chain['llm']
 
-    # Create the persona-aware prompt for this specific interaction
     prompt_template = create_persona_aware_prompt(persona)
 
-    # Retrieve context
     context = retriever.get_relevant_documents(question)
     context_str = "\n".join([doc.page_content for doc in context])
 
-    # Format the prompt
     prompt = prompt_template.format(
         context=context_str,
         question=question,
         chat_history="\n".join(chat_history)
     )
 
-    # Get response from Groq LLM
     response = llm(prompt)
     return response

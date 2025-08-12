@@ -1,0 +1,26 @@
+{
+    "user_id": "user_1755000905",
+    "communication_style": "brief",
+    "emotional_state": {
+        "current_sentiment": "neutral",
+        "sentiment_history": [
+            0.0
+        ]
+    },
+    "behavioral_patterns": {
+        "avg_typing_speed": "slow",
+        "speed_history": [
+            1
+        ],
+        "avg_message_length": 1.0,
+        "length_history": [
+            1
+        ]
+    },
+    "contextual_preferences": {
+        "topic_interests": {
+            "hii": 1
+        }
+    },
+    "interaction_count": 1
+}

@@ -62,9 +62,8 @@ def initialize_session_state():
 st.title("🤖 Persona-Adaptive Conversational AI")
 st.caption("An AI that adapts to your personality and behavior in real-time.")
 
-# Check for API key
-if not os.getenv("OPENAI_API_KEY"):
-    st.warning("OpenAI API key is not set. Please add it to your .env file.", icon="⚠️")
+if not os.getenv("GROQ_API_KEY"):
+    st.warning("Groq API key is not set. Please add GROQ_API_KEY to your .env file.", icon="⚠️")
     st.stop()
 
 # Initialize session state
