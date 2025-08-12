@@ -3,26 +3,33 @@
 #     └── 📄 rag_handler.py
 
 from langchain_community.vectorstores import FAISS
-from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from sentence_transformers import SentenceTransformer
+from groq import Groq
+import os
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.prompts import PromptTemplate
 from langchain.schema.runnable import RunnablePassthrough
 from langchain.schema.output_parser import StrOutputParser
 
 def setup_vector_store(file_path: str):
-    """Loads a text file, splits it, creates embeddings, and sets up a FAISS vector store."""
+    """Loads a text file, splits it, creates embeddings using Hugging Face, and sets up a FAISS vector store."""
     with open(file_path, 'r', encoding='utf-8') as f:
         text = f.read()
-    
+
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
         chunk_overlap=200,
         length_function=len
     )
     chunks = text_splitter.split_text(text)
-    
-    embeddings = OpenAIEmbeddings()
-    vectorstore = FAISS.from_texts(texts=chunks, embedding=embeddings)
+
+    # Use a popular free model from Hugging Face
+    model_name = "all-MiniLM-L6-v2"
+    embedder = SentenceTransformer(model_name)
+    def embedding_fn(texts):
+        return embedder.encode(texts).tolist()
+
+    vectorstore = FAISS.from_texts(texts=chunks, embedding=embedding_fn)
     return vectorstore.as_retriever()
 
 def create_persona_aware_prompt(persona: dict) -> PromptTemplate:
@@ -80,12 +87,18 @@ You are a persona-adaptive AI assistant. Your goal is to answer the user's quest
 
 
 def setup_rag_chain(file_path: str):
-    """Initializes the entire RAG chain with a static retriever."""
+    """Initializes the entire RAG chain with a static retriever and Groq LLM."""
     retriever = setup_vector_store(file_path)
-    llm = ChatOpenAI(model_name="gpt-3.5-turbo", temperature=0.7)
-    
-    # The chain will be constructed dynamically in the response function
-    # based on the latest persona.
+    groq_api_key = os.getenv("GROQ_API_KEY")
+    groq_client = Groq(api_key=groq_api_key)
+    # You can change model_name to any supported by Groq (e.g., "llama3-8b-8192")
+    model_name = "llama3-8b-8192"
+    def llm(prompt):
+        response = groq_client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": prompt}]
+        )
+        return response.choices[0].message.content
     return {"retriever": retriever, "llm": llm}
 
 
@@ -95,23 +108,21 @@ def get_rag_response(rag_chain: dict, question: str, chat_history: list, persona
     """
     retriever = rag_chain['retriever']
     llm = rag_chain['llm']
-    
+
     # Create the persona-aware prompt for this specific interaction
     prompt_template = create_persona_aware_prompt(persona)
-    
-    # Construct the chain for this specific call
-    rag_chain_dynamic = (
-        {"context": retriever, "question": RunnablePassthrough(), "chat_history": RunnablePassthrough(), "persona": RunnablePassthrough()}
-        | prompt_template
-        | llm
-        | StrOutputParser()
+
+    # Retrieve context
+    context = retriever.get_relevant_documents(question)
+    context_str = "\n".join([doc.page_content for doc in context])
+
+    # Format the prompt
+    prompt = prompt_template.format(
+        context=context_str,
+        question=question,
+        chat_history="\n".join(chat_history)
     )
 
-    # Invoke the chain with all necessary inputs
-    response = rag_chain_dynamic.invoke({
-        "question": question,
-        "chat_history": "\n".join(chat_history),
-        "persona": persona # Pass the whole persona object if the prompt needs more details
-    })
-    
+    # Get response from Groq LLM
+    response = llm(prompt)
     return response

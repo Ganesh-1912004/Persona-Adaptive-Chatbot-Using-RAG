@@ -7,3 +7,5 @@ faiss-cpu
 sentence-transformers
 textblob
 numpy
+groq
+transformers
